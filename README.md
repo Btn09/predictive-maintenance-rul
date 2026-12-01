@@ -1,82 +1,88 @@
-# Kestirimci Bakım: Turbofan Motorlarda Kalan Ömür Tahmini
+# Predictive Maintenance: Remaining Useful Life of Turbofan Engines
 
-Uçak motorlarının sensör verilerinden **arızaya kaç döngü kaldığını** (RUL, remaining useful life) tahmin eden ve bu
-tahmine göre **ne zaman bakım yapılacağına** karar veren bir sistem.
+**English** | [Türkçe](README.tr.md)
 
-Klasik bakım ya motor bozulunca (pahalı, tehlikeli) ya da her X saatte bir (sağlam parçalar da erken değişiyor)
-yapılıyor. Kestirimci bakımda motorun durumuna bakılıyor; bu projede ikisini maliyet üzerinden karşılaştırdım.
+A system that predicts **how many cycles are left before failure** (RUL, remaining useful life) from aircraft engine sensor
+data, and decides **when to do maintenance** based on that prediction.
 
-- C-MAPSS'in dört alt kümesinde **LightGBM** (pencere özellikleri) ve **1D-CNN** karşılaştırması
-- Çoklu uçuş koşulunda koşula göre normalleştirme
-- **Bakım stratejisi analizi:** tahmine dayalı bakım vs periyodik bakım vs bakım yapmama, motor başına maliyet
-- FastAPI servisi (sensör geçmişi → kalan ömür + bakım önerisi), testler, Dockerfile
+Classic maintenance is done either when the engine breaks (expensive, dangerous) or every X hours (healthy parts are
+replaced early too). Predictive maintenance looks at the engine's condition; in this project I compared these strategies by cost.
 
-## Veri
+- A comparison of **LightGBM** (window features) and a **1D-CNN** on all four subsets of C-MAPSS
+- Condition-based normalization for multiple flight conditions
+- **Maintenance strategy analysis:** predictive vs periodic vs no maintenance, cost per engine
+- FastAPI service (sensor history → remaining life + maintenance recommendation), tests, Dockerfile
 
-NASA Prognostics Center of Excellence'ın [C-MAPSS](https://phm-datasets.s3.amazonaws.com/NASA/6.+Turbofan+Engine+Degradation+Simulation+Data+Set.zip)
-turbofan motor bozulma simülasyonu. Eğitimdeki her motor bozulana kadar çalışıyor; test motorlarının kaydı
-arızadan önce bir yerde kesiliyor ve o andaki kalan ömrü tahmin etmek gerekiyor. 21 sensörden bilgi taşıyan 14'ü kullanıldı.
+## Data
 
-| Alt küme | Çalışma koşulu | Arıza türü | Eğitim motoru | Test motoru |
+The NASA Prognostics Center of Excellence [C-MAPSS](https://phm-datasets.s3.amazonaws.com/NASA/6.+Turbofan+Engine+Degradation+Simulation+Data+Set.zip)
+turbofan engine degradation simulation. Every training engine runs until failure; the records of test engines are cut off
+at some point before failure and the remaining life at that moment must be predicted. Of the 21 sensors, the 14 that carry
+information were used.
+
+| Subset | Operating conditions | Fault modes | Training engines | Test engines |
 | --- | --- | --- | --- | --- |
 | FD001 | 1 | 1 | 100 | 100 |
 | FD002 | 6 | 1 | 260 | 259 |
 | FD003 | 1 | 2 | 100 | 100 |
 | FD004 | 6 | 2 | 249 | 248 |
 
-Literatürdeki standart yaklaşımla kalan ömür 125 döngüde kırpıldı: motorun ilk dönemi sağlıklı ve sensörlerde
-bozulma izi yok, o dönemde "kalan ömür 300 mü 250 mi" sorusunun cevabı yok.
+Following the standard approach in the literature, remaining life is capped at 125 cycles: the early life of an engine is
+healthy and the sensors show no sign of degradation, so the question "is the remaining life 300 or 250" has no answer then.
 
-## Yöntem
+## Method
 
-- **Normalleştirme:** FD002 ve FD004'te sensör değerleri uçuş koşuluna (irtifa, hız, gaz) göre çok değişiyor.
-  Uçuş ayarlarını K-means ile 6 koşula ayırıp her koşul içinde ayrı standartlaştırdım.
-- **LightGBM:** her döngü için son 30 döngünün her sensörde son değeri, ortalaması, standart sapması ve eğimi (56 özellik), ayrıca döngü sayısı ve çalışma koşulu.
-- **1D-CNN:** son 30 döngünün ham sensör dizisi üzerinde 3 evrişim katmanı, 3 farklı tohumla eğitilip ortalaması.
-- Eğitim motorlarının %20'si doğrulama (erken durdurma) için ayrıldı; aynı motorun döngüleri iki tarafa bölünmedi.
+- **Normalization:** in FD002 and FD004, sensor values vary a lot with the flight condition (altitude, speed, throttle).
+  I clustered the flight settings into 6 conditions with K-means and standardized separately within each condition.
+- **LightGBM:** for each cycle, the last value, mean, standard deviation and slope of each sensor over the last 30 cycles
+  (56 features), plus the cycle count and operating condition.
+- **1D-CNN:** 3 convolution layers on the raw sensor sequence of the last 30 cycles, trained with 3 different seeds and averaged.
+- 20% of the training engines were held out for validation (early stopping); cycles of the same engine were never split
+  across both sides.
 
-## Sonuçlar (test motorları)
+## Results (test engines)
 
-RMSE (döngü) ve NASA skoru (geç tahmini, yani ömrü olduğundan uzun sanmayı daha ağır cezalandırıyor). İkisinde de düşük daha iyi.
+RMSE (cycles) and the NASA score (which penalizes late predictions, i.e. overestimating the remaining life, more heavily).
+Lower is better for both.
 
 | Model | FD001 | FD002 | FD003 | FD004 |
 | --- | --- | --- | --- | --- |
-| **LightGBM** | **14,07** / 275 | **25,02** / 6.132 | **13,56** / 281 | **26,01** / 4.627 |
-| 1D-CNN | 15,82 / 444 | 27,46 / 9.927 | 15,56 / 432 | 28,35 / 5.668 |
-| Ortalama | 14,25 / 298 | 25,82 / 7.342 | 13,79 / 295 | 26,68 / 4.719 |
-| *LSTM (Zheng ve ark., 2017)* | *16,14* | *24,49* | *16,18* | *28,17* |
-| *Derin CNN (Li ve ark., 2018)* | *12,61* | *22,36* | *12,64* | *23,31* |
+| **LightGBM** | **14.07** / 275 | **25.02** / 6,132 | **13.56** / 281 | **26.01** / 4,627 |
+| 1D-CNN | 15.82 / 444 | 27.46 / 9,927 | 15.56 / 432 | 28.35 / 5,668 |
+| Average | 14.25 / 298 | 25.82 / 7,342 | 13.79 / 295 | 26.68 / 4,719 |
+| *LSTM (Zheng et al., 2017)* | *16.14* | *24.49* | *16.18* | *28.17* |
+| *Deep CNN (Li et al., 2018)* | *12.61* | *22.36* | *12.64* | *23.31* |
 
-- LightGBM dört alt kümede de CNN'den iyi ve eğitimi 0,5 saniyeden kısa (CNN 9-18 saniye). Elle hazırlanan pencere
-  özellikleri (eğim, değişkenlik) bu veri boyutunda derin ağın kendi öğrendiklerinden daha etkili oldu.
-- Literatürle karşılaştırınca 2017'deki LSTM'i tek koşullu kümelerde geçiyor, 2018'deki derin CNN'in 1-3 RMSE gerisinde.
-- Çok koşullu kümeler (FD002, FD004) belirgin şekilde daha zor; koşula göre normalleştirme yapılmazsa hata çok daha yüksek.
+- LightGBM is better than the CNN on all four subsets and trains in under 0.5 seconds (CNN: 9-18 seconds). Hand-crafted
+  window features (slope, variability) turned out more effective at this data size than what the deep network learned itself.
+- Compared with the literature, it beats the 2017 LSTM on the single-condition subsets and is 1-3 RMSE behind the 2018 deep CNN.
+- The multi-condition subsets (FD002, FD004) are clearly harder; without condition-based normalization the error is much higher.
 
-![test tahminleri](reports/figures/test_tahminleri.png)
+![test predictions](reports/figures/test_tahminleri.png)
 
-![motor ömrü](reports/figures/motor_omru.png)
+![engine life](reports/figures/motor_omru.png)
 
-## Bakım kararı
+## Maintenance decision
 
-Bir strateji ancak motor bozulana kadar izlenerek sınanabilir, ama test motorlarının kaydı arızadan önce kesiliyor.
-Bu yüzden FD001'in 100 eğitim motorunun tüm ömrü için **çapraz tahmin** ürettim: motorlar 5 gruba bölündü, her grup
-diğer 4 grupla eğitilen modelle tahmin edildi (bu tahminlerin RMSE'si 12,0). Strateji eşikleri de aynı şekilde,
-her grup için diğer gruplarda seçildi.
+A strategy can only be tested by following an engine until it fails, but the test engines' records stop before failure.
+So I produced **cross-validated predictions** over the full life of FD001's 100 training engines: the engines were split
+into 5 groups and each group was predicted by a model trained on the other 4 (RMSE of these predictions: 12.0). Strategy
+thresholds were chosen the same way, for each group on the other groups.
 
-Maliyet varsayımları (göreli): plansız arıza 100, planlı bakım 20, bakımda kullanılmadan bırakılan her döngü 0,1.
+Cost assumptions (relative): unplanned failure 100, planned maintenance 20, each cycle of life left unused at maintenance 0.1.
 
-| Strateji | Motor başına maliyet | Arıza | Boşa giden ortalama ömür |
+| Strategy | Cost per engine | Failures | Average wasted life |
 | --- | --- | --- | --- |
-| Bakım yok (bozulunca değiştir) | 100,0 | 100 / 100 | |
-| Periyodik (her ~127 döngüde bir) | 28,6 | 1 / 100 | 78,8 döngü |
-| **Tahmine dayalı** (tahmin ≤ 11 döngü olunca) | **21,8** | 1 / 100 | 10,1 döngü |
-| Kusursuz bilgi (teorik alt sınır) | 20,1 | 0 / 100 | 1,0 döngü |
+| No maintenance (replace when broken) | 100.0 | 100 / 100 | |
+| Periodic (every ~127 cycles) | 28.6 | 1 / 100 | 78.8 cycles |
+| **Predictive** (when prediction ≤ 11 cycles) | **21.8** | 1 / 100 | 10.1 cycles |
+| Perfect information (theoretical lower bound) | 20.1 | 0 / 100 | 1.0 cycles |
 
-Tahmine dayalı bakım, periyodik bakıma göre motor başına maliyeti %24 düşürüyor; ulaşılabilecek en iyi duruma kadar
-olan farkın %80'ini kapatıyor. Asıl kazanç boşa giden ömürde: periyodik bakımda parçalar ortalama 79 döngü erken
-değişirken tahmine dayalıda 10 döngü erken değişiyor. Her iki stratejide de 100 motordan biri bakımdan önce bozuldu.
+Predictive maintenance lowers the cost per engine by 24% compared to periodic maintenance, closing 80% of the gap to the best
+achievable case. The real gain is in wasted life: with periodic maintenance parts are replaced 79 cycles early on average,
+with predictive maintenance 10 cycles early. In both strategies, one engine out of 100 failed before maintenance.
 
-![bakım stratejileri](reports/figures/bakim_stratejileri.png)
+![maintenance strategies](reports/figures/bakim_stratejileri.png)
 
 ## API
 
@@ -84,27 +90,27 @@ değişirken tahmine dayalıda 10 döngü erken değişiyor. Her iki stratejide 
 uvicorn api.app:app      # http://127.0.0.1:8000/docs
 ```
 
-| Uç nokta | Açıklama |
+| Endpoint | Description |
 | --- | --- |
-| `GET /saglik` | Servis durumu, bakım eşiği, beklenen sensörler |
-| `POST /motor` | Döngü sırasıyla sensör ölçümleri → kalan ömür, durum, son 10 döngünün tahmini |
+| `GET /saglik` | Service status, maintenance threshold, expected sensors |
+| `POST /motor` | Sensor readings in cycle order → remaining life, status, predictions for the last 10 cycles |
 
-Durumlar: `sağlıklı` (> 80 döngü), `izlenmeli` (30-80), `bakım planla` (11-30), `hemen bakım` (≤ 11).
-Bozulmasına 7 döngü kalmış bir test motoru için cevap:
+Statuses: `sağlıklı` (healthy, > 80 cycles), `izlenmeli` (monitor, 30-80), `bakım planla` (schedule maintenance, 11-30),
+`hemen bakım` (maintain now, ≤ 11). Response for a test engine 7 cycles before failure:
 
 ```json
 {"kalan_omur": 9.0, "durum": "hemen bakım", "bakim_esigi": 11,
  "son_10_dongu_tahmini": [16.5, 14.5, 13.8, 13.1, 12.8, 12.1, 11.4, 10.8, 10.5, 9.0]}
 ```
 
-Docker ile:
+With Docker:
 
 ```bash
 docker build -t bakim-api .
 docker run -p 8000:8000 bakim-api
 ```
 
-## Çalıştırma
+## Running
 
 ```bash
 python -m venv .venv
@@ -112,44 +118,45 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-Yukarıdaki bağlantıdan zip'i indirip içindeki `CMAPSSData.zip`'i `data/cmapss/` altına açın.
+Download the zip from the link above and extract `CMAPSSData.zip` from it into `data/cmapss/`.
 
 ```bash
-python -m src.egit       # 4 alt küme, LightGBM ve CNN, test sonuçları
-python -m src.bakim      # bakım stratejisi analizi ve servis eşiği
+python -m src.egit       # 4 subsets, LightGBM and CNN, test results
+python -m src.bakim      # maintenance strategy analysis and service threshold
 pytest
 ```
 
-## Klasör yapısı
+## Project structure
 
 ```
 src/
-  veri.py          okuma, RUL etiketleri, koşula göre normalleştirme, motor bazında bölme
-  ozellikler.py    pencere özellikleri (LightGBM) ve diziler (CNN)
+  veri.py          loading, RUL labels, condition-based normalization, per-engine split
+  ozellikler.py    window features (LightGBM) and sequences (CNN)
   cnn.py           1D-CNN
-  metrikler.py     RMSE, NASA skoru
-  egit.py          eğitim ve test karşılaştırması
-  bakim.py         çapraz tahmin, bakım stratejileri, maliyet
-  cikarim.py       tek motor tahmini (API için)
-api/app.py         FastAPI servisi
-tests/             API testleri
-models/            FD001 LightGBM, CNN ağırlıkları, normalleştirici, bakım eşiği
-reports/           sonuçlar ve grafikler
+  metrikler.py     RMSE, NASA score
+  egit.py          training and test comparison
+  bakim.py         cross-validated predictions, maintenance strategies, cost
+  cikarim.py       single engine prediction (for the API)
+api/app.py         FastAPI service
+tests/             API tests
+models/            FD001 LightGBM, CNN weights, normalizer, maintenance threshold
+reports/           results and figures
 ```
 
-## Sınırlamalar
+## Limitations
 
-- Veri simülasyon; gerçek motorlarda sensör gürültüsü, eksik veri ve bakım geçmişi gibi ek zorluklar var.
-- Servis yalnızca FD001 (tek çalışma koşulu, tek arıza türü) modeliyle çalışıyor.
-- Tahminler tek bir sayı; arıza riski için bir güven aralığı (ör. yüzdelik regresyon) bakım kararını daha sağlam yapar.
-- Maliyet oranları varsayım; gerçekte havayolunun bakım ve arıza maliyetlerine göre ayarlanmalı.
+- The data is simulated; real engines bring extra challenges such as sensor noise, missing data and maintenance history.
+- The service only uses the FD001 model (single operating condition, single fault mode).
+- Predictions are a single number; a confidence interval for failure risk (e.g. quantile regression) would make the
+  maintenance decision more robust.
+- The cost ratios are assumptions; in practice they should be set from the airline's maintenance and failure costs.
 
-## Kaynaklar
+## References
 
 - A. Saxena, K. Goebel, D. Simon, N. Eklund. *Damage Propagation Modeling for Aircraft Engine Run-to-Failure Simulation.* PHM 2008.
-- S. Zheng ve ark. *Long Short-Term Memory Network for Remaining Useful Life Estimation.* IEEE ICPHM 2017.
+- S. Zheng et al. *Long Short-Term Memory Network for Remaining Useful Life Estimation.* IEEE ICPHM 2017.
 - X. Li, Q. Ding, J.-Q. Sun. *Remaining Useful Life Estimation in Prognostics Using Deep Convolution Neural Networks.* Reliability Engineering & System Safety, 2018.
 
-## Yazar
+## Author
 
-Batın Dikilitaş, Kocaeli Üniversitesi Yapay Zeka ve Makine Öğrenmesi
+Batın Dikilitaş, Kocaeli University, Artificial Intelligence and Machine Learning
