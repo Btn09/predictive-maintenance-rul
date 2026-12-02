@@ -112,15 +112,17 @@ def main():
         json.dump({"esik": int(np.median(secilen["esik"])),
                    "kaynak": "src.bakim çapraz doğrulamasında seçilen eşiklerin ortancası"}, f, ensure_ascii=False)
 
+    strateji_en = {"Tahmine dayalı": "Predictive", "Periyodik": "Periodic", "Kusursuz bilgi": "Perfect information",
+                   "Bakım yok (bozulunca değiştir)": "No maintenance (replace when broken)"}
     fig, eksen = plt.subplots(figsize=(7, 3.8))
     renk = ["tab:green", "tab:orange", "tab:gray", "tab:red"]
-    eksen.barh(tablo["strateji"][::-1], tablo["motor_basi_maliyet"][::-1], color=renk[::-1])
+    eksen.barh([strateji_en.get(s, s) for s in tablo["strateji"][::-1]], tablo["motor_basi_maliyet"][::-1], color=renk[::-1])
     for i, s in enumerate(satirlar[::-1]):
-        eksen.text(s["motor_basi_maliyet"] + 1, i, f"{s['motor_basi_maliyet']:.1f}  ({s['ariza_sayisi']} arıza)",
+        eksen.text(s["motor_basi_maliyet"] + 1, i, f"{s['motor_basi_maliyet']:.1f}  ({s['ariza_sayisi']} failures)",
                    va="center", fontsize=9)
-    eksen.set_xlabel("Motor başına ortalama maliyet (göreli birim)")
+    eksen.set_xlabel("Average cost per engine (relative units)")
     eksen.set_xlim(0, 125)
-    eksen.set_title("Bakım stratejileri (FD001, 100 motor)")
+    eksen.set_title("Maintenance strategies (FD001, 100 engines)")
     plt.tight_layout()
     plt.savefig(GRAFIK / "bakim_stratejileri.png", dpi=140)
     plt.close(fig)

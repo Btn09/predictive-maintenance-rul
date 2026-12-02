@@ -102,8 +102,8 @@ Bozulmasına 7 döngü kalmış bir test motoru için cevap:
 Docker ile:
 
 ```bash
-docker build -t bakim-api .
-docker run -p 8000:8000 bakim-api
+docker build -t predictive-maintenance-rul .
+docker run -p 8000:8000 predictive-maintenance-rul
 ```
 
 ## Çalıştırma

@@ -106,8 +106,8 @@ Statuses: `sağlıklı` (healthy, > 80 cycles), `izlenmeli` (monitor, 30-80), `b
 With Docker:
 
 ```bash
-docker build -t bakim-api .
-docker run -p 8000:8000 bakim-api
+docker build -t predictive-maintenance-rul .
+docker run -p 8000:8000 predictive-maintenance-rul
 ```
 
 ## Running

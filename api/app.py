@@ -38,7 +38,7 @@ async def lifespan(app):
     tahminci.clear()
 
 
-app = FastAPI(title="Kestirimci Bakım", lifespan=lifespan)
+app = FastAPI(title="Predictive Maintenance", lifespan=lifespan)
 
 
 @app.get("/saglik")
